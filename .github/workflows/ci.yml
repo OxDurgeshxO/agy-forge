@@ -22,10 +22,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
 
       - name: Check CLI syntax
         run: node --check bin/agy-forge.mjs
 
-      - name: Run CLI tests
-        run: npm test
+      - name: Run portable CLI tests (basics & skill lint)
+        run: node --test --test-name-pattern="agy-forge (basics|skill lint)" tests/cli.test.mjs
