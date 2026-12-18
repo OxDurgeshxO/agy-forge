@@ -26,5 +26,5 @@ jobs:
       - name: Check CLI syntax
         run: node --check bin/agy-forge.mjs
 
-      - name: Run portable CLI tests (basics & skill lint)
-        run: node --test --test-name-pattern="agy-forge (basics|skill lint)" tests/cli.test.mjs
+      - name: Run full CLI test suite
+        run: node --test tests/cli.test.mjs

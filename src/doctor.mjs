@@ -10,8 +10,22 @@ import path from 'node:path';
 import os from 'node:os';
 
 const exec = promisify(execFile);
-const CONFIG_ROOT = path.join(os.homedir(), '.gemini', 'config');
-const HARNESS = path.join(CONFIG_ROOT, 'skills', 'enterprise-harness', 'harness.mjs');
+
+function resolveRoots(configRoot) {
+  const resolvedConfigRoot = configRoot
+    ? path.resolve(configRoot)
+    : process.env.AGY_CONFIG_ROOT
+      ? path.resolve(process.env.AGY_CONFIG_ROOT)
+      : path.join(os.homedir(), '.gemini', 'config');
+  const resolvedMcpRoot = process.env.AGY_MCP_ROOT
+    ? path.resolve(process.env.AGY_MCP_ROOT)
+    : path.join(os.homedir(), '.gemini', 'antigravity', 'mcp');
+  return {
+    configRoot: resolvedConfigRoot,
+    harness: path.join(resolvedConfigRoot, 'skills', 'enterprise-harness', 'harness.mjs'),
+    mcpRoot: resolvedMcpRoot
+  };
+}
 
 async function checkBinary(name, candidates, args = ['--version']) {
   const safeEnv = name === 'gh' ? { ...process.env, GH_CONFIG_DIR: os.tmpdir() } : process.env;
@@ -28,17 +42,17 @@ async function checkBinary(name, candidates, args = ['--version']) {
   return { name, ok: false, value: 'not found', hint: `Ensure ${name} is installed and on PATH` };
 }
 
-async function checkHarness() {
+async function checkHarness(harnessPath) {
   try {
-    await fsp.access(HARNESS);
-    return { name: 'harness.mjs', ok: true, value: HARNESS };
+    await fsp.access(harnessPath);
+    return { name: 'harness.mjs', ok: true, value: harnessPath };
   } catch {
-    return { name: 'harness.mjs', ok: false, value: 'not found', hint: `Expected at ${HARNESS}` };
+    return { name: 'harness.mjs', ok: false, value: 'not found', hint: `Expected at ${harnessPath}` };
   }
 }
 
-async function checkRuleBudget() {
-  const rulesDir = path.join(CONFIG_ROOT, 'rules');
+async function checkRuleBudget(configRoot) {
+  const rulesDir = path.join(configRoot, 'rules');
   try {
     const entries = await fsp.readdir(rulesDir);
     let tokens = 0;
@@ -60,9 +74,9 @@ async function checkRuleBudget() {
   }
 }
 
-async function checkHooksCompat() {
-  const hooksFiles = [path.join(CONFIG_ROOT, 'hooks.json')];
-  const ralphHook = path.join(CONFIG_ROOT, 'plugins', 'ralph-loop', 'hooks.json');
+async function checkHooksCompat(configRoot) {
+  const hooksFiles = [path.join(configRoot, 'hooks.json')];
+  const ralphHook = path.join(configRoot, 'plugins', 'ralph-loop', 'hooks.json');
   if (fs.existsSync(ralphHook)) hooksFiles.push(ralphHook);
 
   const issues = [];
@@ -82,8 +96,7 @@ async function checkHooksCompat() {
   };
 }
 
-async function checkMcpCoverage() {
-  const mcpDir = path.join(os.homedir(), '.gemini', 'antigravity', 'mcp');
+async function checkMcpCoverage(mcpDir) {
   try {
     const dirs = (await fsp.readdir(mcpDir, { withFileTypes: true })).filter((d) => d.isDirectory());
     let withDocs = 0;
@@ -96,7 +109,15 @@ async function checkMcpCoverage() {
   }
 }
 
-export async function doctor({ json = false } = {}) {
+export async function doctor({ json = false, configRoot } = {}) {
+  const roots = resolveRoots(configRoot);
+  const agyCandidates = [
+    process.env.AGY_BIN,
+    path.join(os.homedir(), '.gemini', 'bin', 'agy.exe'),
+    'agy',
+    'agy.exe'
+  ].filter(Boolean);
+
   const checks = await Promise.all([
     Promise.resolve({
       name: 'Node.js',
@@ -105,11 +126,11 @@ export async function doctor({ json = false } = {}) {
     }),
     checkBinary('git', ['git', 'D:\\Git\\cmd\\git.exe']),
     checkBinary('gh', ['gh', 'C:\\Program Files\\GitHub CLI\\gh.exe']),
-    checkBinary('agy', [path.join(os.homedir(), '.gemini', 'bin', 'agy.exe'), 'agy', 'agy.exe']),
-    checkHarness(),
-    checkRuleBudget(),
-    checkHooksCompat(),
-    checkMcpCoverage()
+    checkBinary('agy', agyCandidates),
+    checkHarness(roots.harness),
+    checkRuleBudget(roots.configRoot),
+    checkHooksCompat(roots.configRoot),
+    checkMcpCoverage(roots.mcpRoot)
   ]);
 
   const allOk = checks.every((c) => c.ok);
