@@ -18,7 +18,7 @@ const HELP = `
 agy-forge v${pkg.version} — Antigravity skill/MCP CLI
 
 Usage:
-  agy-forge doctor [--json]
+  agy-forge doctor [--root <dir>] [--json]
   agy-forge skill lint [<dir>] [--json]
   agy-forge skill scaffold <name> --desc "<desc>" [--dry-run] [--json]
   agy-forge mcp test --cmd "<cmd>" [--timeout <ms>] [--json]
@@ -54,8 +54,14 @@ const [subcmd, ...rest] = argv;
 switch (subcmd) {
   case 'doctor': {
     const { doctor } = await import('../src/doctor.mjs');
-    const { json } = parseArgs({ args: rest, options: { json: { type: 'boolean', default: false } } }).values;
-    await doctor({ json });
+    const { json, root } = parseArgs({
+      args: rest,
+      options: {
+        json: { type: 'boolean', default: false },
+        root: { type: 'string' }
+      }
+    }).values;
+    await doctor({ json, configRoot: root });
     break;
   }
   case 'skill': {

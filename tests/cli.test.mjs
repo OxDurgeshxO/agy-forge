@@ -9,16 +9,24 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 
 const exec = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(__dirname, '..', 'bin', 'agy-forge.mjs');
+const MOCK_MCP = path.join(__dirname, 'fixtures', 'mock-mcp-server.mjs');
 const STARFORGE = path.join(__dirname, '..', '..', 'antigravity-starforge-mcp', 'dist', 'server.mjs');
 
 async function run(...args) {
+  return runWithEnv({}, ...args);
+}
+
+async function runWithEnv(extraEnv, ...args) {
   try {
-    const r = await exec('node', [CLI, ...args], { env: { ...process.env, STARFORGE_MOCK: '1' } });
+    const r = await exec('node', [CLI, ...args], {
+      env: { ...process.env, STARFORGE_MOCK: '1', ...extraEnv }
+    });
     return { code: 0, stdout: r.stdout, stderr: r.stderr };
   } catch (e) {
     return { code: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
@@ -48,13 +56,37 @@ describe('agy-forge basics', () => {
 
 describe('agy-forge doctor', () => {
   it('returns valid JSON and verifies harness.mjs + rule budget', async () => {
-    const r = await run('doctor', '--json');
-    const parsed = JSON.parse(r.stdout);
-    assert.equal(parsed.ok, true, `doctor failed: ${r.stdout}`);
-    const harnessCheck = parsed.checks.find((c) => c.name === 'harness.mjs');
-    assert.equal(harnessCheck?.ok, true);
-    const rulesCheck = parsed.checks.find((c) => c.name === 'alwaysOnRuleTokens');
-    assert.equal(rulesCheck?.ok, true);
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-doctor-'));
+    try {
+      const configRoot = path.join(tmp, 'config');
+      const mcpRoot = path.join(tmp, 'mcp');
+      await fs.mkdir(path.join(configRoot, 'skills', 'enterprise-harness'), { recursive: true });
+      await fs.mkdir(path.join(configRoot, 'rules'), { recursive: true });
+      await fs.mkdir(path.join(mcpRoot, 'demo-server'), { recursive: true });
+      await fs.writeFile(path.join(configRoot, 'skills', 'enterprise-harness', 'harness.mjs'), '// stub\n', 'utf8');
+      await fs.writeFile(path.join(configRoot, 'rules', 'always-on.md'), '# Rule\nKeep replies concise.\n', 'utf8');
+      await fs.writeFile(path.join(configRoot, 'hooks.json'), '{}\n', 'utf8');
+      await fs.writeFile(path.join(mcpRoot, 'demo-server', 'instructions.md'), '# Demo\n', 'utf8');
+
+      const r = await runWithEnv(
+        {
+          AGY_CONFIG_ROOT: configRoot,
+          AGY_MCP_ROOT: mcpRoot,
+          AGY_BIN: process.execPath
+        },
+        'doctor',
+        '--json'
+      );
+      const parsed = JSON.parse(r.stdout);
+      assert.equal(r.code, 0, `doctor exited ${r.code}: ${r.stdout}`);
+      assert.equal(parsed.ok, true, `doctor failed: ${r.stdout}`);
+      const harnessCheck = parsed.checks.find((c) => c.name === 'harness.mjs');
+      assert.equal(harnessCheck?.ok, true);
+      const rulesCheck = parsed.checks.find((c) => c.name === 'alwaysOnRuleTokens');
+      assert.equal(rulesCheck?.ok, true);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
   });
 });
 
@@ -97,12 +129,15 @@ describe('agy-forge skill lint & scaffold', () => {
 });
 
 describe('agy-forge mcp test', () => {
-  it('validates initialize + tools/list on StarForge bundled MCP server', async () => {
-    const r = await run('mcp', 'test', '--cmd', `node "${STARFORGE}"`, '--timeout', '8000', '--json');
+  it('validates initialize + tools/list on mock MCP stdio server', async () => {
+    const targetServer =
+      process.env.AGY_STARFORGE_TEST === '1' && existsSync(STARFORGE) ? STARFORGE : MOCK_MCP;
+    const expectedTools = targetServer === STARFORGE ? 7 : 2;
+    const r = await run('mcp', 'test', '--cmd', `node "${targetServer}"`, '--timeout', '8000', '--json');
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
     const parsed = JSON.parse(r.stdout);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.toolsCount, 7);
+    assert.equal(parsed.toolsCount, expectedTools);
     assert.equal(parsed.nonJsonLines.length, 0);
   });
 
